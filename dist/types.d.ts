@@ -1,4 +1,45 @@
-export type EventType = 'content' | 'command';
+export type EventType = 'content' | 'command' | 'message' | 'action';
+/** Tool name of message events. Rules must name it in appliesTo.tools to see them. */
+export declare const FINAL_MESSAGE_TOOL = "FinalMessage";
+/** Tool names of orchestrator actions, by action type. Opt-in like FinalMessage. */
+export declare const ORCH_ACTION_TOOLS: Record<string, string>;
+/**
+ * An action the orchestrator's assistant is about to take: the stdin of
+ * `minos check --host orch`. Documented in docs/orch-host.md.
+ */
+export type OrchAction = {
+    type: 'chat.send';
+    project: string;
+    chat?: string;
+    harness?: string;
+    text: string;
+} | {
+    type: 'chat.spawn';
+    project: string;
+    harness: string;
+    kind: 'work' | 'ask';
+    prompt: string;
+    preset?: string;
+} | {
+    type: 'chat.kill';
+    project: string;
+    chat: string;
+    reason?: string;
+} | {
+    type: 'plugin.tool';
+    project?: string;
+    plugin: string;
+    tool: string;
+    args?: unknown;
+} | {
+    type: 'rule.change';
+    project?: string;
+    change: 'add' | 'update' | 'enable' | 'disable' | 'delete';
+    scope: 'global' | 'project';
+    ruleId: string;
+    rule?: unknown;
+    reason?: string;
+};
 /** Input to a single evaluation (CLI stdin JSON, or direct module call). */
 export interface CheckInput {
     event: EventType;
@@ -6,6 +47,10 @@ export interface CheckInput {
     path?: string;
     content?: string;
     command?: string;
+    action?: OrchAction | {
+        type: string;
+        [key: string]: unknown;
+    };
     cwd?: string;
     sessionId?: string;
 }

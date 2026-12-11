@@ -112,12 +112,13 @@ function disableEntryReason(entry: DisableEntry): string | undefined {
   return typeof entry === 'string' ? undefined : entry.reason;
 }
 
-export async function loadMergedConfig(cwd: string): Promise<MergedConfig> {
+/** `cwd: null` loads the global config only (an orchestrator action with no project). */
+export async function loadMergedConfig(cwd: string | null): Promise<MergedConfig> {
   const globalPath = globalConfigPath();
-  const projectPath = projectConfigPath(cwd);
+  const projectPath = cwd === null ? '' : projectConfigPath(cwd);
 
   const globalConfig = await loadConfigFile(globalPath);
-  const projectConfig = await loadConfigFile(projectPath);
+  const projectConfig = cwd === null ? {} : await loadConfigFile(projectPath);
 
   const globalDir = path.dirname(globalPath);
   const projectDir = path.dirname(projectPath);

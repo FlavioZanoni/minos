@@ -24,9 +24,18 @@ export interface PromptSource {
 
 interface JudgePayload {
   toolingContext?: string;
+  event?: string;
   command?: string;
   content?: string;
   path?: string;
+  action?: unknown;
+}
+
+/** A code fence longer than any backtick run inside `text`, so it can't close early. */
+function fenced(text: string, lang = ''): string {
+  const longest = Math.max(2, ...(text.match(/`+/g) ?? []).map((r) => r.length));
+  const f = '`'.repeat(longest + 1);
+  return `${f}${lang}\n${text}\n${f}`;
 }
 
 function buildPrompt(promptFileContents: string, payload: JudgePayload): string {
@@ -36,7 +45,11 @@ function buildPrompt(promptFileContents: string, payload: JudgePayload): string 
     prompt += `\n\n## Project tooling\n${payload.toolingContext}`;
   }
 
-  if (payload.command !== undefined) {
+  if (payload.event === 'message') {
+    prompt += `\n\n## The agent's final message of this turn (what the user will read)\n${fenced(payload.content ?? '')}`;
+  } else if (payload.event === 'action') {
+    prompt += `\n\n## Pending orchestrator action\n${fenced(JSON.stringify(payload.action ?? {}, null, 2), 'json')}`;
+  } else if (payload.command !== undefined) {
     prompt += `\n\n## Pending command\n\`\`\`\n${payload.command}\n\`\`\``;
   } else if (payload.content !== undefined) {
     const label = payload.path ? ` (${payload.path})` : '';

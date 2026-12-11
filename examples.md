@@ -245,3 +245,60 @@ echo '{"event":"command","tool":"Bash","command":"git commit -m \"fix\"","cwd":"
 
 or paste a sample command into the test sandbox in the config UI
 (`npx -y github:FlavioZanoni/minos config --global`).
+
+## Make the agent write decisions for a human
+
+An agent that needs you to decide something tends to ask as if you had been
+reading along: "Should I go with option A or B?". When you run several chats,
+or come back after an hour, you have not been reading along, and you have to
+dig through the session to work out what A and B even are. This rule checks
+the message the agent ends its turn with and sends it back once to rewrite a
+bare question into something you can answer cold.
+
+```jsonc
+{
+  "id": "decisions-for-humans",
+  "summary": "Questions to the user must stand alone: context, options with consequences, a recommendation",
+  "appliesTo": { "tools": ["FinalMessage"] },
+  "trigger": {
+    "type": "llm-judge",
+    "promptText": "Below is the message a coding agent ended its turn with. The reader is a busy human who has not seen the conversation.\n\nDoes the message ask that human to decide, choose or approve something? If not, PASS.\n\nIf it does, FAIL unless the message does all three: (1) says what is being built or changed and why this decision matters; (2) lists the options, each with its consequences; (3) recommends one option and says why. PASS only when all three are there."
+  },
+  "action": "block",
+  "message": "You are asking the user to decide. Rewrite it for a reader with no context: say what is being built and why it matters, list the options with their consequences, and give your recommendation."
+}
+```
+
+- `tools: ["FinalMessage"]` - the rule checks the agent's last message of a
+  turn (Claude Code `Stop` hook, OpenCode `session.idle`), never commands or
+  edits. Final messages are opt-in: rules without this tool name never see
+  them.
+- The prompt PASSes everything that is not a request for a decision, so
+  ordinary "done, tests pass" reports go through untouched.
+- `action: "block"` on a final message does not undo anything: it sends the
+  agent back once with `message`, and the agent rewrites its answer. If the
+  rewrite still fails, Minos shows you a notice instead of bouncing again, so
+  a turn never loops. Use `warn` if you only want the notice.
+- Cost: there is no cheap pre-filter for final messages, so the judge runs at
+  the end of every turn in a project that has this rule (one small-model
+  call, a few seconds after the agent finishes). Put it in the projects where
+  you hand out decisions, or globally if that trade is fine for you.
+
+Verified through the engine (Claude Code `hook stop`), real judge model:
+
+```
+"Done with the refactor. Should I go with option A or B?"
+  -> block (decisions-for-humans): "The message asks for a decision but
+     provides no context about what is being changed, what the options are,
+     their consequences, or a recommendation."
+
+"Decision needed: how the export job stores files. Context: the nightly
+ export (it feeds the finance dashboard) writes CSVs to the app server disk,
+ which filled up twice this month ... Options: 1. Move the files to S3 ...
+ 2. Keep local disk and delete files older than 7 days ... Recommendation:
+ option 1, because finance asked for 90 days of history ..."
+  -> allow
+
+"Fixed the null check in parseInvoice and added a test. All 212 tests pass."
+  -> allow (not a decision)
+```

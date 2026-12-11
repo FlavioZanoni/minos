@@ -23,7 +23,9 @@ Pick the scope the user implied ("everywhere/always" → global; otherwise defau
       "summary": "one-line description",      // optional, shown in the config UI
       "enabled": false,                       // optional: keep the rule in config but skip it; omit = active
       "appliesTo": {
-        "tools": ["Bash"],                    // which agent tools: Bash for commands, Edit/Write for file changes; omit = all
+        "tools": ["Bash"],                    // what to check: Bash for commands, Edit/Write for file changes; omit = every command and edit.
+                                              // Opt-in, only when named: FinalMessage (the agent's last message of a turn; block = the agent rewrites it once),
+                                              // and orchestrator actions ChatSend, ChatSpawn, ChatKill, PluginTool or "<plugin>.<tool>", RuleChange (docs/orch-host.md)
         "pathGlob": ["src/**/*.ts"],          // content rules only; ** = any depth, * = within segment; omit = all files
         "commandMatch": ["git commit"]        // command rules only; case-insensitive substrings; omit = all commands
       },
@@ -65,4 +67,4 @@ Test each new/changed rule through the real engine - pipe a sample that should f
 echo '{"event":"command","tool":"Bash","command":"<sample>","cwd":"<project root>"}' | npx -y github:FlavioZanoni/minos check
 ```
 
-(for file rules use `{"event":"content","tool":"Write","path":"<sample path>","content":"<sample>","cwd":...}`). Confirm the expected `block`/`warn`/`allow` comes back, then show the user the rule(s) you wrote and the test results. Skip live-testing `llm-judge` rules unless the user asks - they invoke the judge model.
+(for file rules use `{"event":"content","tool":"Write","path":"<sample path>","content":"<sample>","cwd":...}`; for final-message rules `{"event":"message","tool":"FinalMessage","content":"<sample message>","cwd":...}`; orchestrator-action rules are tested with the action JSON from docs/orch-host.md piped into `check --host orch`). Confirm the expected `block`/`warn`/`allow` comes back, then show the user the rule(s) you wrote and the test results. Skip live-testing `llm-judge` rules unless the user asks - they invoke the judge model.

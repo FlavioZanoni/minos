@@ -1,15 +1,52 @@
 // Shared contract for the minos runner core.
 // The runner is host-neutral: no Claude Code / OpenCode schemas in here.
 
-export type EventType = 'content' | 'command';
+// content = a file the agent wrote; command = a shell command it is about to run;
+// message = the agent's final message of a turn; action = an action the
+// orchestrator's assistant is about to take (see docs/orch-host.md).
+export type EventType = 'content' | 'command' | 'message' | 'action';
+
+/** Tool name of message events. Rules must name it in appliesTo.tools to see them. */
+export const FINAL_MESSAGE_TOOL = 'FinalMessage';
+
+/** Tool names of orchestrator actions, by action type. Opt-in like FinalMessage. */
+export const ORCH_ACTION_TOOLS: Record<string, string> = {
+  'chat.send': 'ChatSend',
+  'chat.spawn': 'ChatSpawn',
+  'chat.kill': 'ChatKill',
+  'plugin.tool': 'PluginTool',
+  'rule.change': 'RuleChange',
+};
+
+/**
+ * An action the orchestrator's assistant is about to take: the stdin of
+ * `minos check --host orch`. Documented in docs/orch-host.md.
+ */
+export type OrchAction =
+  | { type: 'chat.send'; project: string; chat?: string; harness?: string; text: string }
+  | { type: 'chat.spawn'; project: string; harness: string; kind: 'work' | 'ask'; prompt: string; preset?: string }
+  | { type: 'chat.kill'; project: string; chat: string; reason?: string }
+  | { type: 'plugin.tool'; project?: string; plugin: string; tool: string; args?: unknown }
+  | {
+      type: 'rule.change';
+      project?: string;
+      change: 'add' | 'update' | 'enable' | 'disable' | 'delete';
+      scope: 'global' | 'project';
+      ruleId: string;
+      rule?: unknown;
+      reason?: string;
+    };
 
 /** Input to a single evaluation (CLI stdin JSON, or direct module call). */
 export interface CheckInput {
   event: EventType;
   tool: string;
   path?: string;      // file path, for content events
-  content?: string;   // file content, for content events
+  // The text keyword/regex triggers match: file content for content events,
+  // the final message for message events, the action's text for action events.
+  content?: string;
   command?: string;   // shell command, for command events
+  action?: OrchAction | { type: string; [key: string]: unknown }; // action events: shown whole to the judge
   cwd?: string;       // project root; defaults to process.cwd()
   sessionId?: string; // used to key the session-scoped tooling cache
 }
@@ -34,7 +71,10 @@ export interface Rule {
   summary?: string;  // one-line description shown in the config UI
   enabled?: boolean; // false = rule is kept in config but never evaluated; default true
   appliesTo: {
-    tools?: string[];        // e.g. ["Edit", "Write"] or ["Bash"]
+    // e.g. ["Edit", "Write"] or ["Bash"]. Omitted = every command and edit.
+    // FinalMessage and orchestrator actions (ChatSend, ChatSpawn, ChatKill,
+    // PluginTool or "<plugin>.<tool>", RuleChange) only match when named here.
+    tools?: string[];
     pathGlob?: string[];     // content events: any glob must match input.path
     commandMatch?: string[]; // command events: any substring must appear in input.command
   };
@@ -91,5 +131,5 @@ export interface MergedConfig {
   tooling: ToolingConfig;
   judge: JudgeConfig;
   globalPath: string;  // path of global rules.jsonc (may not exist)
-  projectPath: string; // path of project rules.jsonc (may not exist)
+  projectPath: string; // path of project rules.jsonc (may not exist; '' when loaded global-only)
 }
