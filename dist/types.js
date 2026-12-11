@@ -7,6 +7,9 @@ export const ORCH_ACTION_TOOLS = {
     'chat.send': 'ChatSend',
     'chat.spawn': 'ChatSpawn',
     'chat.kill': 'ChatKill',
+    'chat.promote': 'ChatPromote',
+    'recipe.start': 'RecipeStart',
+    'recipe.answer': 'RecipeAnswer',
     'plugin.tool': 'PluginTool',
     'rule.change': 'RuleChange',
 };

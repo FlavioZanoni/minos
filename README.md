@@ -112,7 +112,7 @@ examples and rules: [docs/orch-host.md](docs/orch-host.md).
 | `Bash` (command, before it runs) | `PreToolUse` | `tool.execute.before` | |
 | `Edit`, `Write` (file content, after the write) | `PostToolUse` | `tool.execute.after` | |
 | `FinalMessage` (the agent's last message of a turn) | `Stop` | `session.idle` event | |
-| `ChatSend`, `ChatSpawn`, `ChatKill`, `PluginTool`, `RuleChange` | | | `check --host orch` |
+| `ChatSend`, `ChatSpawn`, `ChatKill`, `ChatPromote`, `RecipeStart`, `RecipeAnswer`, `PluginTool`, `RuleChange` | | | `check --host orch` |
 
 ## Config files
 

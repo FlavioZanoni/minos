@@ -14,8 +14,8 @@
   "bin": { "minos": "dist/cli.js" },
   "files": ["dist", "ui", "rules"],
   "scripts": {
-    "build": "tsc",
-    "test": "npm run build && node --test"
+    "compile": "tsc",
+    "test": "npm run compile && node --test"
   },
   "devDependencies": {
     "typescript": "^5.5.0",

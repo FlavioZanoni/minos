@@ -10,9 +10,18 @@ const REQUIRED = {
     'chat.send': ['project', 'text'],
     'chat.spawn': ['project', 'harness', 'kind', 'prompt'],
     'chat.kill': ['project', 'chat'],
+    // The orchestrator omits project for a chat outside any project.
+    'chat.promote': ['chat'],
+    'recipe.start': ['recipe'],
+    'recipe.answer': ['decision', 'text'],
     'plugin.tool': ['plugin', 'tool'],
     'rule.change': ['change', 'scope', 'ruleId'],
 };
+// Own keys only: an action type such as "constructor" or "__proto__" must read
+// as unknown, not as a property inherited from Object.prototype.
+function lookup(table, key) {
+    return Object.hasOwn(table, key) ? table[key] : undefined;
+}
 function str(v) {
     return typeof v === 'string' ? v : undefined;
 }
@@ -20,6 +29,17 @@ function str(v) {
 function restJson(a) {
     const { type: _t, project: _p, ...rest } = a;
     return JSON.stringify(rest);
+}
+/** One line per value: strings as they are, anything else as JSON. */
+function valuesText(v) {
+    if (v === undefined || v === null)
+        return '';
+    const line = (x) => (typeof x === 'string' ? x : (JSON.stringify(x) ?? ''));
+    if (Array.isArray(v))
+        return v.map(line).join('\n');
+    if (typeof v === 'object')
+        return Object.values(v).map(line).join('\n');
+    return line(v);
 }
 /** The text keyword/regex triggers match for each action type. */
 function actionText(a) {
@@ -30,6 +50,19 @@ function actionText(a) {
             return str(a.prompt) ?? '';
         case 'chat.kill':
             return str(a.reason) ?? '';
+        case 'chat.promote':
+            return ''; // no free text: rules target it by tool name
+        case 'recipe.start': {
+            // The inputs end up in the prompts of the chats the recipe spawns, so
+            // they are checked like chat.send text: every value, one per line. A
+            // caller-supplied `text` (the orchestrator sends its own join of the
+            // values) is checked too when it says something the inputs do not.
+            const inputs = valuesText(a.inputs);
+            const text = str(a.text) ?? '';
+            return text && text !== inputs ? (inputs ? `${inputs}\n${text}` : text) : inputs;
+        }
+        case 'recipe.answer':
+            return str(a.text) ?? '';
         case 'plugin.tool':
             return JSON.stringify(a.args ?? {});
         default: // rule.change and types this version does not know
@@ -44,7 +77,7 @@ export function orchInput(raw) {
     const type = str(a.type);
     if (!type)
         return { error: 'missing string field "type"' };
-    for (const field of REQUIRED[type] ?? []) {
+    for (const field of lookup(REQUIRED, type) ?? []) {
         if (typeof a[field] !== 'string')
             return { error: `${type} needs string field "${field}"` };
     }
@@ -63,7 +96,9 @@ export function orchInput(raw) {
             event: 'action',
             // Unknown types keep their own name, so a rule can target a newer action
             // type (tools: ["chat.move"]) before Minos gets a friendly name for it.
-            tool: ORCH_ACTION_TOOLS[type] ?? type,
+            // Every action also answers to its own type (see matchers.ts), so such a
+            // rule keeps working once the type gets a friendly name.
+            tool: lookup(ORCH_ACTION_TOOLS, type) ?? type,
             content: actionText(a),
             action: a,
             cwd: project,

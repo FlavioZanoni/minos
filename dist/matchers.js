@@ -40,11 +40,18 @@ export function globToRegex(glob) {
 }
 /** Names a rule's `tools` can use to target this input. */
 function toolNames(input) {
+    if (input.event !== 'action')
+        return [input.tool];
+    // An action answers to its friendly name (ChatSend) and to its own type
+    // (chat.send); a plugin tool also to its qualified <plugin>.<tool> name.
     const a = input.action;
-    if (input.event === 'action' && a?.type === 'plugin.tool' && typeof a.plugin === 'string' && typeof a.tool === 'string') {
-        return [input.tool, `${a.plugin}.${a.tool}`];
+    const names = [input.tool];
+    if (typeof a?.type === 'string' && a.type !== input.tool)
+        names.push(a.type);
+    if (a?.type === 'plugin.tool' && typeof a.plugin === 'string' && typeof a.tool === 'string') {
+        names.push(`${a.plugin}.${a.tool}`);
     }
-    return [input.tool];
+    return names;
 }
 export function matchesRule(rule, input) {
     if (input.event === 'message' || input.event === 'action') {

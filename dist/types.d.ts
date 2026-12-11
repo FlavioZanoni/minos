@@ -26,6 +26,21 @@ export type OrchAction = {
     chat: string;
     reason?: string;
 } | {
+    type: 'chat.promote';
+    project?: string;
+    chat: string;
+} | {
+    type: 'recipe.start';
+    project?: string;
+    recipe: string;
+    inputs?: unknown;
+    text?: string;
+} | {
+    type: 'recipe.answer';
+    project?: string;
+    decision: string;
+    text: string;
+} | {
     type: 'plugin.tool';
     project?: string;
     plugin: string;

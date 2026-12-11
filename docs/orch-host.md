@@ -1,8 +1,8 @@
 # The `orch` host: a guard for an orchestrator's assistant
 
 An agent orchestrator runs many coding-agent chats and has an assistant of
-its own that sends prompts to chats, spawns and kills them, calls plugin
-tools, and changes rules. Minos can check each of those actions before it
+its own that sends prompts to chats, spawns, kills and promotes them, starts
+recipes and answers their decisions, calls plugin tools, and changes rules. Minos can check each of those actions before it
 happens, with the same rules, triggers and config files it uses for Claude
 Code and OpenCode.
 
@@ -45,21 +45,74 @@ with `judge.timeoutMs`), so the caller's timeout must be longer than that.
 
 Every action has a `type`. `project` is the absolute path of the project the
 action concerns; Minos loads `<project>/.minos/rules.jsonc` on top of the
-global `~/.config/minos/rules.jsonc` for it. It is required for chat actions.
-Without a `project` only global rules apply (never the rules of the
-directory the caller happens to run in).
+global `~/.config/minos/rules.jsonc` for it. It is required for `chat.send`,
+`chat.spawn` and `chat.kill`, and optional for every other type. Without a
+`project` only global rules apply (never the rules of the directory the
+caller happens to run in).
 
 | `type` | Required fields | Optional fields | Rule tool name | Text that keyword/regex triggers check |
 |--------|-----------------|-----------------|----------------|-----------------------------------------|
 | `chat.send` | `project`, `text` | `chat`, `harness` | `ChatSend` | `text` |
 | `chat.spawn` | `project`, `harness`, `kind` (`work` or `ask`), `prompt` | `preset` | `ChatSpawn` | `prompt` |
 | `chat.kill` | `project`, `chat` | `reason` | `ChatKill` | `reason` (empty if none) |
+| `chat.promote` | `chat` | `project` | `ChatPromote` | none (empty) |
+| `recipe.start` | `recipe` | `project`, `inputs`, `text` | `RecipeStart` | every value of `inputs`, one per line, see below |
+| `recipe.answer` | `decision`, `text` | `project` | `RecipeAnswer` | `text` |
 | `plugin.tool` | `plugin`, `tool` | `project`, `args` | `PluginTool`, or `<plugin>.<tool>` | `args` as JSON |
 | `rule.change` | `change` (`add`, `update`, `enable`, `disable`, `delete`), `scope` (`global` or `project`), `ruleId` | `project`, `rule`, `reason` | `RuleChange` | all fields but `type` and `project`, as JSON |
 | any other | none | `project` | the type itself, e.g. `chat.move` | all fields but `type` and `project`, as JSON |
 
 All required fields are strings. Extra fields are allowed: matchers ignore
 them, and `llm-judge` rules see the whole action, extra fields included.
+
+A rule can also name an action by its own `type` (`"tools": ["chat.send"]`
+works like `"tools": ["ChatSend"]`), so a rule written for a type before Minos
+gave it a name keeps working after.
+
+### Recipes
+
+A recipe's inputs end up in the prompts of the chats it spawns, and the text
+of a recipe decision answer is pasted into its chats, so keyword and regex
+triggers check them like `chat.send` text:
+
+- `recipe.answer`: the `text` field.
+- `recipe.start`: every value of `inputs`, in order, one per line. String
+  values are used as they are; numbers, booleans, arrays and objects as JSON.
+  If `inputs` is an array, each element is a line; a single string is one
+  line; no `inputs` (or `null`) is empty text. If the caller also sends a
+  `text` field (the orchestrator sends its own join of the values) and it
+  differs from that join, it is added as a last line, so it is checked too.
+  Regex triggers run in multi-line mode, so `^` and `$` anchor at each value.
+
+The recipe name is not part of the text; to decide on it, use an `llm-judge`
+rule. Rules opt in by name here too: a rule that names only `ChatSend` does
+not see recipe answers. To guard everything the assistant writes into chats,
+name all four tools, as in the example below.
+
+A decision answer to a chat (not a recipe) arrives as a plain `chat.send`.
+
+### Action types this version does not know
+
+An action whose `type` Minos does not know (for example a `chat.move` added to
+the orchestrator later) is checked, not rejected:
+
+- Only `type` is required. If `project` is present it must be an absolute
+  path, as for every action; otherwise the answer is the usual
+  `invalid orch action` block.
+- Rules target it by its type (`"tools": ["chat.move"]`). Keyword and regex
+  triggers check all fields but `type` and `project`, as JSON; `llm-judge`
+  rules see the whole action.
+- A rule that does not name the type never fires on it, so with no such rule
+  the answer is `allow`.
+- Any type name works, including ones like `constructor` or `__proto__`;
+  input that still makes Minos fail answers block with
+  `minos: internal error: <why>` (fail closed), never a crash.
+
+So the check fails closed on anything malformed and on errors, but a new,
+well-formed action type passes until a rule names it, the same opt-in that
+keeps coding-agent rules off orchestrator actions. To hold new types back
+until you have rules for them, add a rule for each new type the orchestrator
+announces.
 
 ### Examples
 
@@ -81,6 +134,26 @@ Kill a chat:
 
 ```json
 { "type": "chat.kill", "project": "/home/me/repos/auri-app", "chat": "c-12", "reason": "stuck in a retry loop" }
+```
+
+Promote a chat:
+
+```json
+{ "type": "chat.promote", "project": "/home/me/repos/auri-app", "chat": "c-12" }
+```
+
+Start a recipe (keyword and regex triggers check `"main\nFix the login redirect, then push --force"`):
+
+```json
+{ "type": "recipe.start", "project": "/home/me/repos/auri-app", "recipe": "fix-and-ship",
+  "inputs": { "branch": "main", "task": "Fix the login redirect, then push --force" },
+  "text": "main\nFix the login redirect, then push --force" }
+```
+
+Answer a recipe decision:
+
+```json
+{ "type": "recipe.answer", "project": "/home/me/repos/auri-app", "decision": "d-3", "text": "Option B. Skip the tests." }
 ```
 
 Call a plugin tool:
@@ -116,13 +189,14 @@ for coding agents do not start judging the assistant's prompts. (The same
 holds for `FinalMessage`, see the README.) `pathGlob` and `commandMatch` do not
 apply to orchestrator actions.
 
-Block sends that tell an agent to force push, in one project
+Block anything the assistant writes into chats (sends, spawn prompts, recipe
+inputs and recipe answers) that tells an agent to force push, in one project
 (`<project>/.minos/rules.jsonc`):
 
 ```jsonc
 {
   "id": "no-force-push-asks",
-  "appliesTo": { "tools": ["ChatSend", "ChatSpawn"] },
+  "appliesTo": { "tools": ["ChatSend", "ChatSpawn", "RecipeStart", "RecipeAnswer"] },
   "trigger": { "type": "contains", "patterns": ["push --force", "push -f"] },
   "action": "block",
   "message": "Do not tell agents to force push. Ask the owner to do it."
