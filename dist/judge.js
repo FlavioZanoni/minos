@@ -61,6 +61,17 @@ function failOpen(warning) {
     process.stderr.write(`minos: judge warning: ${warning}\n`);
     return { pass: true };
 }
+/**
+ * The judge gave no verdict. Tool calls and final messages fail open (a flaky
+ * model must not stop the agent). Orchestrator actions fail closed: the rule
+ * counts as triggered, so the owner is asked instead of the rule being skipped.
+ */
+function noVerdict(warning, payload) {
+    if (payload.event !== 'action')
+        return failOpen(warning);
+    process.stderr.write(`minos: judge failed, treating the rule as triggered: ${warning}\n`);
+    return { pass: false, reason: `this rule could not be checked (${warning.split(' (stdout:')[0]})` };
+}
 export async function runJudge(promptSource, judge, payload) {
     let promptContents;
     if (promptSource.text) {
@@ -72,11 +83,11 @@ export async function runJudge(promptSource, judge, payload) {
             promptContents = await fs.readFile(promptSource.file, 'utf8');
         }
         catch (err) {
-            return failOpen(`could not read prompt file ${promptSource.file}: ${err.message}`);
+            return noVerdict(`could not read prompt file ${promptSource.file}: ${err.message}`, payload);
         }
     }
     else {
-        return failOpen('llm-judge rule has neither promptText nor prompt file');
+        return noVerdict('llm-judge rule has neither promptText nor prompt file', payload);
     }
     const prompt = buildPrompt(promptContents, payload);
     const command = judgeCommand(judge);
@@ -94,7 +105,7 @@ export async function runJudge(promptSource, judge, payload) {
             child.kill(); // SIGTERM
             // escalate if the child ignores SIGTERM, so it can't linger as an orphan
             setTimeout(() => child.kill('SIGKILL'), 2000).unref();
-            resolve(failOpen(`judge command timed out after ${timeoutMs}ms`));
+            resolve(noVerdict(`judge command timed out after ${timeoutMs}ms`, payload));
         }, timeoutMs);
         child.stdout.on('data', (d) => {
             stdout += d.toString();
@@ -107,7 +118,7 @@ export async function runJudge(promptSource, judge, payload) {
                 return;
             settled = true;
             clearTimeout(timer);
-            resolve(failOpen(`judge command failed to spawn: ${err.message}`));
+            resolve(noVerdict(`judge command failed to spawn: ${err.message}`, payload));
         });
         child.on('close', () => {
             if (settled)
@@ -116,7 +127,7 @@ export async function runJudge(promptSource, judge, payload) {
             clearTimeout(timer);
             const verdict = parseVerdict(stdout);
             if (!verdict) {
-                resolve(failOpen(`judge command produced no parseable PASS/FAIL verdict (stdout: ${stdout.slice(0, 200)}, stderr: ${stderr.slice(0, 200)})`));
+                resolve(noVerdict(`judge command produced no parseable PASS/FAIL verdict (stdout: ${stdout.slice(0, 200)}, stderr: ${stderr.slice(0, 200)})`, payload));
                 return;
             }
             resolve(verdict);

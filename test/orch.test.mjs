@@ -190,4 +190,26 @@ test('cli check --host orch', async (t) => {
     assert.match(prompt, /"harness": "codex"/);
     assert.match(prompt, /"prompt": "why is X slow\?"/);
   });
+
+  await t.test('a judge that gives no verdict counts as triggered (fail closed)', () => {
+    const spawn = { type: 'chat.spawn', project: proj, harness: 'codex', kind: 'ask', prompt: 'x' };
+    const rule = (action) => [{ id: 'judge-spawn', appliesTo: { tools: ['ChatSpawn'] },
+      trigger: { type: 'llm-judge', promptText: 'Is this spawn justified?' }, action }];
+    for (const command of [
+      ['sh', '-c', 'cat >/dev/null; echo maybe'],
+      ['sh', '-c', 'cat >/dev/null; exit 3'],
+      ['/nonexistent/judge-binary'],
+    ]) {
+      writeFileSync(join(proj, '.minos', 'rules.jsonc'), JSON.stringify({ judge: { command }, rules: rule('block') }));
+      const a = answer(spawn);
+      assert.equal(a.decision, 'block', JSON.stringify(command));
+      assert.match(a.message, /could not be checked/);
+    }
+    writeFileSync(join(proj, '.minos', 'rules.jsonc'), JSON.stringify({
+      judge: { command: ['sh', '-c', 'cat >/dev/null; echo maybe'] }, rules: rule('warn') }));
+    assert.equal(answer(spawn).decision, 'warn');
+    writeFileSync(join(proj, '.minos', 'rules.jsonc'), JSON.stringify({
+      judge: { command: ['sh', '-c', 'cat >/dev/null; echo PASS'] }, rules: rule('block') }));
+    assert.equal(answer(spawn).decision, 'allow');
+  });
 });
