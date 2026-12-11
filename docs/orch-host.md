@@ -31,7 +31,9 @@ The process always exits 0 and always prints one answer:
   `{"decision":"block","message":"minos: invalid orch action: <why>"}`.
 - An internal error gets `{"decision":"block","message":"minos: internal error: <why>"}`.
 - An `llm-judge` rule whose judge cannot run, times out or gives no verdict
-  does not fire (fail open), the same as in the other hosts.
+  counts as triggered (fail closed): the rule's own action applies, with the
+  message "this rule could not be checked (<why>)". This is specific to the
+  `orch` host; in Claude Code and OpenCode such a rule does not fire.
 
 The caller is expected to treat a crash, a timeout, or an answer it cannot
 parse as block. With no rule targeting the action, the answer comes back in
