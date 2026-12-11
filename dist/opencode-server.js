@@ -267,7 +267,7 @@ export async function setup(api) {
                 });
                 return;
             }
-            // 2.x server plugins have no toast: the log line is the notice
+            // 2.x server plugins have no toast: this stderr line is the notice
             console.error((decision.decision === 'block' ? 'final message still fails after one rewrite: ' : '') + note(decision));
         }
         catch (err) {

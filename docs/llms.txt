@@ -6,7 +6,7 @@
 > match, or a narrow LLM-judge question. Rules hold for the whole session
 > because they run in hooks, outside the model's context window. One
 > host-neutral engine with adapters for Claude Code (plugin with PreToolUse,
-> PostToolUse and Stop hooks), OpenCode (in-process plugin), and agent
+> PostToolUse and Stop hooks), OpenCode (in-process plugin for 1.x and 2.x), and agent
 > orchestrators (`minos check --host orch`, a guard on the orchestrator
 > assistant's actions). Rules can also check the agent's final message of a
 > turn and send it back once for a rewrite.
