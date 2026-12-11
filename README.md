@@ -57,7 +57,57 @@ hooks plus the slash commands below.
 
 ### OpenCode
 
-No registry needed; Minos installs straight from GitHub as a git dependency.
+No registry needed; Minos installs straight from GitHub. OpenCode 1.x and 2.x
+load plugins differently, so the package ships one adapter for each.
+
+#### OpenCode 2.x
+
+Tested with OpenCode 2.4.4.
+
+```
+opencode plugin add github:FlavioZanoni/minos
+```
+
+That adds Minos to the `plugins` list of your global OpenCode config.
+OpenCode 2.x loads the package's `./server` export, a default
+`{ id: "minos", setup }`; `setup` registers these hooks on the plugin API:
+
+| Rule tool name | 2.x tool | Hook | block | warn |
+|----------------|----------|------|-------|------|
+| `Bash` | `shell` (and `bash`) | `tool.hook("execute.before")`, before it runs | the call fails with the rule's message | a line on stderr, and the note is added to the call's result |
+| `Edit` | `edit`; `patch` (`*** Update File`, checked at the `*** Move to` path) | `tool.hook("execute.after")`, file content after the write | the note is added to the call's result: the write already happened, the call still succeeds | the note is added to the call's result |
+| `Write` | `write`; `patch` (`*** Add File`) | same | same | same |
+| `FinalMessage` | | `session.hook("experimental.idle")` | one synthetic message asks for a rewrite | a line on stderr |
+
+It also registers the `/minos-*` slash commands, so nothing needs copying.
+
+Code Mode and other gaps in 2.x:
+
+- Tool calls a Code Mode script makes (`tools.shell(...)`, `tools.write(...)`,
+  ...) reach the same hooks, so Bash, Edit and Write rules apply to them; a
+  block makes the call throw inside the script. The script text of the
+  `execute` call itself is not checked. (In 2.4.4 `shell`, `edit`, `write`
+  and `patch` are only offered inside Code Mode with the experimental
+  `full_codemode` flag; otherwise the model calls them directly.)
+- Not checked: files a script writes with Bun's file APIs (`Bun.write`,
+  `Bun.file(...).write`), which full Code Mode (the experimental
+  `full_codemode` flag) offers. Those writes go through no tool, so Edit and
+  Write rules never see them.
+- Not checked: MCP tools (the hooks fire for them, as `<server>_<tool>`, but
+  Minos has no rule tool name for MCP tools on any host), and `!` shell
+  commands you type yourself (they are not tool calls).
+- Final-message notices (warn, or a rewrite that still fails) go only to the
+  OpenCode server's stderr, not its log file and not the TUI: 2.x server
+  plugins have no toast. The idle hook is named `experimental.idle` in 2.4.4
+  and may be renamed.
+
+When Minos itself fails (bad config, unreadable file, any internal error) it
+writes `minos: internal error: ...` to stderr and lets the action through
+(fail open), as on Claude Code; it never throws out of a hook. The only throw is a `Bash`
+block in `execute.before`, which OpenCode turns into the call's error.
+
+#### OpenCode 1.x
+
 Two files in your project (or the global equivalents under
 `~/.config/opencode/`):
 
@@ -76,14 +126,16 @@ export { MinosPlugin } from "minos/opencode";
 The adapter maps `tool.execute.before` (bash commands, throws to block),
 `tool.execute.after` (edit/write content checks) and the `session.idle` event
 (final message). Same config files, same rules, same engine as the Claude
-Code plugin.
+Code plugin. OpenCode 2.x cannot load this stub (it needs a default export);
+use the 2.x install above there.
 
-#### Slash commands in OpenCode (optional)
+#### Slash commands in OpenCode 1.x (optional)
 
-OpenCode does not load commands from plugins, only from its command
-directories, so the enforcement hooks above never register any. To get the
-same commands as the Claude Code plugin, copy the OpenCode-ready versions from
-this repo into your global command directory:
+The 2.x plugin registers the commands itself. OpenCode 1.x does not load
+commands from plugins, only from its command directories, so the enforcement
+hooks above never register any. To get the same commands as the Claude Code
+plugin, copy the OpenCode-ready versions from this repo into your global
+command directory:
 
 ```
 git clone --depth 1 https://github.com/FlavioZanoni/minos /tmp/minos
@@ -107,12 +159,12 @@ examples and rules: [docs/orch-host.md](docs/orch-host.md).
 
 ### Hosts and hook points
 
-| Rule tool name | Claude Code | OpenCode | orch |
-|----------------|-------------|----------|------|
-| `Bash` (command, before it runs) | `PreToolUse` | `tool.execute.before` | |
-| `Edit`, `Write` (file content, after the write) | `PostToolUse` | `tool.execute.after` | |
-| `FinalMessage` (the agent's last message of a turn) | `Stop` | `session.idle` event | |
-| `ChatSend`, `ChatSpawn`, `ChatKill`, `ChatPromote`, `RecipeStart`, `RecipeAnswer`, `PluginTool`, `RuleChange` | | | `check --host orch` |
+| Rule tool name | Claude Code | OpenCode 1.x | OpenCode 2.x | orch |
+|----------------|-------------|--------------|--------------|------|
+| `Bash` (command, before it runs) | `PreToolUse` | `tool.execute.before` | `execute.before` (`shell`) | |
+| `Edit`, `Write` (file content, after the write) | `PostToolUse` | `tool.execute.after` | `execute.after` (`edit`, `write`, `patch`) | |
+| `FinalMessage` (the agent's last message of a turn) | `Stop` | `session.idle` event | `experimental.idle` session hook | |
+| `ChatSend`, `ChatSpawn`, `ChatKill`, `ChatPromote`, `RecipeStart`, `RecipeAnswer`, `PluginTool`, `RuleChange` | | | | `check --host orch` |
 
 ## Config files
 
@@ -171,13 +223,13 @@ recommendation" ([worked example](examples.md#make-the-agent-write-decisions-for
   get a notice instead of a second bounce.
 - `warn`: the agent stops normally and you get a notice.
 
-| | Claude Code | OpenCode |
-|-|-------------|----------|
-| Final message from | `last_assistant_message` in the `Stop` hook input | last assistant message of the session, read through the SDK client on `session.idle` |
-| block | `{"decision":"block","reason":...}`, so Claude continues | a prompt sent to the session (`session.promptAsync`) |
-| One bounce per turn | `stop_hook_active` | a turn opened by Minos's own prompt is never bounced again |
-| Notice (warn, or a second failure) | `systemMessage` | toast, plus a line on stderr |
-| Not checked | turns interrupted by the user; subagents (`SubagentStop` is not hooked) | aborted or errored turns; subagent (child) sessions |
+| | Claude Code | OpenCode 1.x | OpenCode 2.x |
+|-|-------------|--------------|--------------|
+| Final message from | `last_assistant_message` in the `Stop` hook input | last assistant message of the session, read through the SDK client on `session.idle` | last assistant message in `session.context`, on the `experimental.idle` session hook |
+| block | `{"decision":"block","reason":...}`, so Claude continues | a prompt sent to the session (`session.promptAsync`) | a synthetic message (`session.synthetic`), which resumes the agent |
+| One bounce per turn | `stop_hook_active` | a turn opened by Minos's own prompt is never bounced again | same, for Minos's synthetic message |
+| Notice (warn, or a second failure) | `systemMessage` | toast, plus a line on stderr | a line on the OpenCode server's stderr only (no toast for 2.x server plugins) |
+| Not checked | turns interrupted by the user; subagents (`SubagentStop` is not hooked) | aborted or errored turns; subagent (child) sessions | errored turns; subagent (child) sessions |
 
 Claude Code versions whose `Stop` input has no `last_assistant_message` are
 skipped (no check), since the transcript may not hold the final message yet
@@ -194,8 +246,8 @@ Slash commands:
 | `/minos:global-config` | `/minos-global-config` | Web UI for `~/.config/minos/rules.jsonc` |
 | `/minos:project-config` | `/minos-project-config` | Web UI for the project's `.minos/rules.jsonc` |
 
-\* OpenCode commands are not installed automatically; copy them in first, see
-[Slash commands in OpenCode](#slash-commands-in-opencode-optional).
+\* The OpenCode 2.x plugin registers these itself. On OpenCode 1.x copy them
+in first, see [Slash commands in OpenCode 1.x](#slash-commands-in-opencode-1x-optional).
 
 The web UI can also be launched directly, from anywhere, with no install:
 

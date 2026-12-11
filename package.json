@@ -9,10 +9,11 @@
   "exports": {
     ".": "./dist/runner.js",
     "./opencode": "./dist/opencode.js",
+    "./server": "./dist/opencode-server.js",
     "./package.json": "./package.json"
   },
   "bin": { "minos": "dist/cli.js" },
-  "files": ["dist", "ui", "rules"],
+  "files": ["dist", "ui", "rules", "opencode"],
   "scripts": {
     "compile": "tsc",
     "test": "npm run compile && node --test"
