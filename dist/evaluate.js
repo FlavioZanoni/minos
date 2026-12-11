@@ -46,9 +46,11 @@ async function checkFires(rule, input, merged) {
         const judge = trigger.model ? { ...merged.judge, command: undefined, model: trigger.model } : merged.judge;
         const result = await runJudge({ file: promptPath, text: trigger.promptText }, judge, {
             toolingContext,
+            event: input.event,
             command: input.command,
             content: input.content,
             path: input.path,
+            action: input.action,
         });
         return { fires: !result.pass, reason: combineReason(rule.message, result.reason) };
     }

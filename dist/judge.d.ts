@@ -11,9 +11,11 @@ export interface PromptSource {
 }
 interface JudgePayload {
     toolingContext?: string;
+    event?: string;
     command?: string;
     content?: string;
     path?: string;
+    action?: unknown;
 }
 export declare function runJudge(promptSource: PromptSource, judge: JudgeConfig, payload: JudgePayload): Promise<{
     pass: boolean;

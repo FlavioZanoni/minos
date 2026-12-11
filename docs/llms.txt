@@ -5,8 +5,11 @@
 > user-defined rules before the action lands: literal keyword match, regex
 > match, or a narrow LLM-judge question. Rules hold for the whole session
 > because they run in hooks, outside the model's context window. One
-> host-neutral engine with adapters for Claude Code (plugin with PreToolUse and
-> PostToolUse hooks) and OpenCode (in-process plugin).
+> host-neutral engine with adapters for Claude Code (plugin with PreToolUse,
+> PostToolUse and Stop hooks), OpenCode (in-process plugin), and agent
+> orchestrators (`minos check --host orch`, a guard on the orchestrator
+> assistant's actions). Rules can also check the agent's final message of a
+> turn and send it back once for a rewrite.
 
 Configuration is JSONC at two scopes: global (~/.config/minos/rules.jsonc) and
 per-project (.minos/rules.jsonc). Project rules override global rules by id,
@@ -19,6 +22,7 @@ action (block or warn), and a message telling the agent what to do instead.
 
 - [README](https://github.com/FlavioZanoni/minos/blob/main/README.md): install, config schema, slash commands
 - [Examples](https://github.com/FlavioZanoni/minos/blob/main/examples.md): worked rules with field-by-field explanations
+- [Orchestrator host](https://github.com/FlavioZanoni/minos/blob/main/docs/orch-host.md): action JSON schema and answer format for `check --host orch`
 
 ## Source
 

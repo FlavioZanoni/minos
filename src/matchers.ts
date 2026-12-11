@@ -40,7 +40,22 @@ export function globToRegex(glob: string): RegExp {
   return new RegExp(pattern);
 }
 
+/** Names a rule's `tools` can use to target this input. */
+function toolNames(input: CheckInput): string[] {
+  const a = input.action as { type?: string; plugin?: unknown; tool?: unknown } | undefined;
+  if (input.event === 'action' && a?.type === 'plugin.tool' && typeof a.plugin === 'string' && typeof a.tool === 'string') {
+    return [input.tool, `${a.plugin}.${a.tool}`];
+  }
+  return [input.tool];
+}
+
 export function matchesRule(rule: Rule, input: CheckInput): boolean {
+  if (input.event === 'message' || input.event === 'action') {
+    // Opt-in: these are not agent tool calls, so a rule written for commands
+    // and edits (no `tools`, or other tools) must not start firing on them.
+    const tools = rule.appliesTo?.tools;
+    return !!tools && toolNames(input).some((t) => tools.includes(t));
+  }
   if (rule.appliesTo.tools && !rule.appliesTo.tools.includes(input.tool)) {
     return false;
   }

@@ -2,6 +2,7 @@
 import * as fs from "node:fs/promises";
 import { loadMergedConfig } from "./config.js";
 import { evaluate } from "./evaluate.js";
+import { FINAL_MESSAGE_TOOL } from "./types.js";
 async function readStdin() {
     const chunks = [];
     for await (const chunk of process.stdin) {
@@ -21,6 +22,63 @@ function hookOutputPreBash(decision) {
         out.hookSpecificOutput.permissionDecisionReason = `[minos:${decision.ruleId}] ${decision.reason ?? ""}`;
     }
     return JSON.stringify(out);
+}
+// The orchestrator treats a crash, timeout or unparsable answer as block, so
+// this always prints exactly one answer and exits 0, even on bad input.
+async function cmdCheckOrch() {
+    let answer;
+    try {
+        const raw = await readStdin();
+        let action;
+        try {
+            action = JSON.parse(raw);
+        }
+        catch {
+            action = undefined;
+        }
+        const { checkOrchAction } = await import("./orch.js");
+        answer = action === undefined
+            ? { decision: "block", message: "minos: invalid orch action: stdin is not JSON" }
+            : await checkOrchAction(action);
+    }
+    catch (err) {
+        answer = { decision: "block", message: `minos: internal error: ${err.message}` };
+    }
+    process.stdout.write(JSON.stringify(answer) + "\n");
+    process.exit(0);
+}
+// Stop hook: rules on the agent's final message. block makes Claude continue
+// once with the rule's message as feedback; when Claude is already continuing
+// because of a stop hook (stop_hook_active), it only tells the user, so one
+// turn bounces at most once. warn always only tells the user.
+async function cmdHookStop() {
+    const raw = await readStdin();
+    const hookInput = JSON.parse(raw);
+    const message = hookInput.last_assistant_message;
+    // Claude Code versions without last_assistant_message are not supported:
+    // the transcript may not hold the final message yet when Stop fires.
+    if (typeof message !== "string" || !message.trim())
+        process.exit(0);
+    const input = {
+        event: "message",
+        tool: FINAL_MESSAGE_TOOL,
+        content: message,
+        cwd: hookInput.cwd,
+        sessionId: hookInput.session_id,
+    };
+    const merged = await loadMergedConfig(input.cwd ?? process.cwd());
+    const decision = await evaluate(input, merged);
+    if (decision.decision === "allow")
+        process.exit(0);
+    const note = `[minos:${decision.ruleId}] ${decision.reason ?? ""}`.trim();
+    if (decision.decision === "block" && !hookInput.stop_hook_active) {
+        const reason = `${note}\nYour final message did not pass this rule. Rewrite it so it complies, then stop.`;
+        process.stdout.write(JSON.stringify({ decision: "block", reason }) + "\n");
+        process.exit(0);
+    }
+    const prefix = decision.decision === "block" ? "final message still fails after one rewrite: " : "";
+    process.stdout.write(JSON.stringify({ systemMessage: prefix + note }) + "\n");
+    process.exit(0);
 }
 async function cmdCheck() {
     const raw = await readStdin();
@@ -124,14 +182,27 @@ async function cmdConfig(args) {
 async function main() {
     const [, , cmd, sub, ...rest] = process.argv;
     if (cmd === "check") {
-        await cmdCheck();
-        return;
+        const args = [sub, ...rest].filter(Boolean);
+        const i = args.indexOf("--host");
+        const host = i >= 0 ? args[i + 1] : args.find((a) => a.startsWith("--host="))?.slice(7);
+        if (host === undefined) {
+            await cmdCheck();
+            return;
+        }
+        if (host === "orch") {
+            await cmdCheckOrch();
+            return;
+        }
+        process.stderr.write(`minos: unknown --host "${host}" (known: orch)\n`);
+        process.exit(1);
     }
-    if (cmd === "hook" && (sub === "pre-bash" || sub === "post-write")) {
+    if (cmd === "hook" && (sub === "pre-bash" || sub === "post-write" || sub === "stop")) {
         // Hook adapters must never crash the hook: fail-open on any internal error.
         try {
             if (sub === "pre-bash")
                 await cmdHookPreBash();
+            else if (sub === "stop")
+                await cmdHookStop();
             else
                 await cmdHookPostWrite();
         }
@@ -145,7 +216,7 @@ async function main() {
         await cmdConfig([sub, ...rest].filter(Boolean));
         return;
     }
-    process.stderr.write("Usage: minos check | minos hook pre-bash | minos hook post-write | minos config --global|--project\n");
+    process.stderr.write("Usage: minos check [--host orch] | minos hook pre-bash|post-write|stop | minos config --global|--project\n");
     process.exit(1);
 }
 main();

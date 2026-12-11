@@ -6,7 +6,7 @@
 
 <p align="center">
   <b>Hard rules for coding agents that hold at minute 1 and at minute 300.</b><br>
-  One rule engine, two hosts: Claude Code and OpenCode.
+  One rule engine, three hosts: Claude Code, OpenCode, and agent orchestrators.
 </p>
 
 ---
@@ -51,8 +51,9 @@ claude plugin install minos@minos
 
 (or interactively: `/plugin` and browse the `minos` marketplace)
 
-This registers `PreToolUse` (Bash) and `PostToolUse` (Edit/Write) hooks plus
-the slash commands below.
+This registers `PreToolUse` (Bash), `PostToolUse` (Edit/Write) and `Stop`
+(final message, see [Rules on the final message](#rules-on-the-final-message))
+hooks plus the slash commands below.
 
 ### OpenCode
 
@@ -72,9 +73,10 @@ Two files in your project (or the global equivalents under
 export { MinosPlugin } from "minos/opencode";
 ```
 
-The adapter maps `tool.execute.before` (bash commands, throws to block) and
-`tool.execute.after` (edit/write content checks). Same config files, same
-rules, same engine as the Claude Code plugin.
+The adapter maps `tool.execute.before` (bash commands, throws to block),
+`tool.execute.after` (edit/write content checks) and the `session.idle` event
+(final message). Same config files, same rules, same engine as the Claude
+Code plugin.
 
 #### Slash commands in OpenCode (optional)
 
@@ -94,6 +96,23 @@ That registers `/minos-configure`, `/minos-explain`, `/minos-global-config`,
 and `/minos-project-config` (file name = command name in OpenCode). Use
 `.opencode/commands/` inside a project instead of the global directory to
 scope them to one repo.
+
+### Orchestrators (`orch` host)
+
+`minos check --host orch` checks an action an orchestrator's assistant is
+about to take (send to a chat, spawn or kill a chat, call a plugin tool,
+change a rule): action JSON on stdin, one
+`{"decision":"allow|warn|block","message":"..."}` on stdout. Action schema,
+examples and rules: [docs/orch-host.md](docs/orch-host.md).
+
+### Hosts and hook points
+
+| Rule tool name | Claude Code | OpenCode | orch |
+|----------------|-------------|----------|------|
+| `Bash` (command, before it runs) | `PreToolUse` | `tool.execute.before` | |
+| `Edit`, `Write` (file content, after the write) | `PostToolUse` | `tool.execute.after` | |
+| `FinalMessage` (the agent's last message of a turn) | `Stop` | `session.idle` event | |
+| `ChatSend`, `ChatSpawn`, `ChatKill`, `PluginTool`, `RuleChange` | | | `check --host orch` |
 
 ## Config files
 
@@ -134,6 +153,35 @@ file that defines the rule (so the example above expects
 `.minos/rules/prefer-existing-tooling.md`; copy this repo's
 `rules/prefer-existing-tooling.md` there to use it). Inline `promptText` needs
 no file at all.
+
+`appliesTo.tools` picks what a rule checks. Leaving it out means every
+command and edit. Final messages and orchestrator actions are opt-in: a rule
+only sees them when it names `FinalMessage` or an orchestrator tool name
+(table above), so existing rules never start firing on them.
+
+## Rules on the final message
+
+A rule with `"tools": ["FinalMessage"]` checks the text the agent ends its
+turn with, the message you read. Use it for how the agent talks to you, e.g.
+"when you ask me to decide, give me the context, the options and a
+recommendation" ([worked example](examples.md#make-the-agent-write-decisions-for-a-human)).
+
+- `block`: the agent is sent back once with the rule's message and rewrites
+  its answer. At most one bounce per turn: if the rewrite still fails, you
+  get a notice instead of a second bounce.
+- `warn`: the agent stops normally and you get a notice.
+
+| | Claude Code | OpenCode |
+|-|-------------|----------|
+| Final message from | `last_assistant_message` in the `Stop` hook input | last assistant message of the session, read through the SDK client on `session.idle` |
+| block | `{"decision":"block","reason":...}`, so Claude continues | a prompt sent to the session (`session.promptAsync`) |
+| One bounce per turn | `stop_hook_active` | a turn opened by Minos's own prompt is never bounced again |
+| Notice (warn, or a second failure) | `systemMessage` | toast, plus a line on stderr |
+| Not checked | turns interrupted by the user; subagents (`SubagentStop` is not hooked) | aborted or errored turns; subagent (child) sessions |
+
+Claude Code versions whose `Stop` input has no `last_assistant_message` are
+skipped (no check), since the transcript may not hold the final message yet
+when the hook runs.
 
 ## Editing config
 

@@ -3,7 +3,9 @@
 import * as fs from 'node:fs/promises';
 import { loadMergedConfig } from './config.js';
 import { evaluate } from './evaluate.js';
-import type { Decision } from './types.js';
+import { matchesRule } from './matchers.js';
+import { FINAL_MESSAGE_TOOL } from './types.js';
+import type { CheckInput, Decision } from './types.js';
 
 const TOOL_MAP: Record<string, string> = { bash: 'Bash', edit: 'Edit', write: 'Write' };
 
@@ -23,13 +25,97 @@ function argsFilePath(args: Record<string, unknown> | undefined): string | undef
   return typeof p === 'string' ? p : undefined;
 }
 
-export const MinosPlugin = async (ctx: { directory?: string }) => {
+// Start of the prompt Minos sends to make the agent rewrite a final message. A
+// turn opened by it is Minos's own retry (OpenCode's twin of Claude Code's
+// stop_hook_active), so it is never bounced again: one bounce per turn.
+const BOUNCE_PREFIX = '[minos: final message check]';
+
+type OcPart = { type?: string; text?: string; synthetic?: boolean; ignored?: boolean };
+type OcMessage = { info?: { role?: string; error?: unknown }; parts?: OcPart[] };
+type OcPromptArgs = { path: { id: string }; body: { parts: { type: 'text'; text: string }[] } };
+
+/** The subset of OpenCode's SDK client (PluginInput.client) the final-message check uses. */
+interface OcClient {
+  session?: {
+    get?: (o: { path: { id: string } }) => Promise<{ data?: { parentID?: string } } | undefined>;
+    messages?: (o: { path: { id: string } }) => Promise<{ data?: OcMessage[] } | undefined>;
+    promptAsync?: (o: OcPromptArgs) => Promise<unknown>;
+    prompt?: (o: OcPromptArgs) => Promise<unknown>;
+  };
+  tui?: { showToast?: (o: { body: { title?: string; message: string; variant: string } }) => Promise<unknown> };
+}
+
+function textParts(parts: OcPart[] | undefined, includeSynthetic: boolean): string {
+  return (parts ?? [])
+    .filter((p) => p?.type === 'text' && typeof p.text === 'string' && (includeSynthetic || (!p.synthetic && !p.ignored)))
+    .map((p) => p.text)
+    .join('\n')
+    .trim();
+}
+
+export const MinosPlugin = async (ctx: { directory?: string; client?: OcClient }) => {
   const cwd = ctx?.directory ?? process.cwd();
+  const client = ctx?.client;
+
+  // Final-message rules: on session.idle read the turn's last assistant message;
+  // block sends it back once with the rule's message, warn shows a toast.
+  async function checkFinalMessage(sessionID: string): Promise<void> {
+    const session = client?.session;
+    if (!session?.messages) return; // host without an SDK client: unsupported
+    const merged = await loadMergedConfig(cwd);
+    const base: CheckInput = { event: 'message', tool: FINAL_MESSAGE_TOOL, cwd, sessionId: sessionID };
+    // fast path: no FinalMessage rule here, so no API calls at all
+    if (!merged.rules.some((r) => r.enabled !== false && matchesRule(r, base))) return;
+    // a subagent's final message goes to its parent agent, not to a human
+    const info = session.get ? (await session.get({ path: { id: sessionID } }))?.data : undefined;
+    if (info?.parentID) return;
+    const msgs = (await session.messages({ path: { id: sessionID } }))?.data ?? [];
+    const last = msgs[msgs.length - 1];
+    // the turn must end in an assistant reply that did not error or get aborted
+    if (last?.info?.role !== 'assistant' || last.info.error) return;
+    const text = textParts(last.parts, false);
+    if (!text) return;
+    let lastUser: OcMessage | undefined;
+    for (let i = msgs.length - 1; i >= 0 && !lastUser; i--) if (msgs[i]?.info?.role === 'user') lastUser = msgs[i];
+    const isRetry = textParts(lastUser?.parts, true).startsWith(BOUNCE_PREFIX);
+
+    const decision = await evaluate({ ...base, content: text }, merged);
+    if (decision.decision === 'allow') return;
+    if (decision.decision === 'block' && !isRetry) {
+      const args: OcPromptArgs = {
+        path: { id: sessionID },
+        body: { parts: [{ type: 'text', text: `${BOUNCE_PREFIX} ${note(decision)}\nYour final message did not pass this rule. Rewrite it so it complies, then stop.` }] },
+      };
+      // promptAsync returns at once; plain prompt resolves only after the whole
+      // reply, so it is not awaited (it would hold this event handler open)
+      if (session.promptAsync) await session.promptAsync(args);
+      else if (session.prompt) void session.prompt(args).catch((e) => console.error(`minos: ${(e as Error).message}`));
+      return;
+    }
+    const msg = (decision.decision === 'block' ? 'final message still fails after one rewrite: ' : '') + note(decision);
+    console.error(msg);
+    try {
+      await client?.tui?.showToast?.({ body: { title: 'minos', message: msg, variant: 'warning' } });
+    } catch {
+      /* no TUI attached (e.g. opencode run): the stderr line above is all we can do */
+    }
+  }
   // Fallback capture: some hosts pass args to `after` directly (preferred when
   // present); this map covers hosts that only provide them to `before`.
   const pendingArgs = new Map<string, Record<string, unknown>>();
 
   return {
+    event: async ({ event }: { event?: { type?: string; properties?: { sessionID?: unknown } } }) => {
+      if (event?.type !== 'session.idle') return;
+      const sessionID = event.properties?.sessionID;
+      if (typeof sessionID !== 'string') return;
+      try {
+        await checkFinalMessage(sessionID);
+      } catch (err) {
+        console.error(`minos: internal error: ${(err as Error).message}`);
+      }
+    },
+
     'tool.execute.before': async (
       input: { tool?: string; sessionID?: string; callID?: string },
       output: { args?: Record<string, unknown> },
