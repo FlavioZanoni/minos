@@ -14,6 +14,9 @@ export const ORCH_ACTION_TOOLS: Record<string, string> = {
   'chat.send': 'ChatSend',
   'chat.spawn': 'ChatSpawn',
   'chat.kill': 'ChatKill',
+  'chat.promote': 'ChatPromote',
+  'recipe.start': 'RecipeStart',
+  'recipe.answer': 'RecipeAnswer',
   'plugin.tool': 'PluginTool',
   'rule.change': 'RuleChange',
 };
@@ -26,6 +29,10 @@ export type OrchAction =
   | { type: 'chat.send'; project: string; chat?: string; harness?: string; text: string }
   | { type: 'chat.spawn'; project: string; harness: string; kind: 'work' | 'ask'; prompt: string; preset?: string }
   | { type: 'chat.kill'; project: string; chat: string; reason?: string }
+  | { type: 'chat.promote'; project?: string; chat: string }
+  // inputs: usually an object of named values; text: the caller's own join of them (optional)
+  | { type: 'recipe.start'; project?: string; recipe: string; inputs?: unknown; text?: string }
+  | { type: 'recipe.answer'; project?: string; decision: string; text: string }
   | { type: 'plugin.tool'; project?: string; plugin: string; tool: string; args?: unknown }
   | {
       type: 'rule.change';
@@ -73,7 +80,9 @@ export interface Rule {
   appliesTo: {
     // e.g. ["Edit", "Write"] or ["Bash"]. Omitted = every command and edit.
     // FinalMessage and orchestrator actions (ChatSend, ChatSpawn, ChatKill,
-    // PluginTool or "<plugin>.<tool>", RuleChange) only match when named here.
+    // ChatPromote, RecipeStart, RecipeAnswer, PluginTool or "<plugin>.<tool>",
+    // RuleChange, or any action's own type such as "chat.send") only match
+    // when named here.
     tools?: string[];
     pathGlob?: string[];     // content events: any glob must match input.path
     commandMatch?: string[]; // command events: any substring must appear in input.command

@@ -26,7 +26,7 @@ Pick the scope the user implied ("everywhere/always" → global; otherwise defau
       "appliesTo": {
         "tools": ["Bash"],                    // what to check: Bash for commands, Edit/Write for file changes; omit = every command and edit.
                                               // Opt-in, only when named: FinalMessage (the agent's last message of a turn; block = the agent rewrites it once),
-                                              // and orchestrator actions ChatSend, ChatSpawn, ChatKill, PluginTool or "<plugin>.<tool>", RuleChange (docs/orch-host.md)
+                                              // and orchestrator actions ChatSend, ChatSpawn, ChatKill, ChatPromote, RecipeStart, RecipeAnswer, PluginTool or "<plugin>.<tool>", RuleChange (docs/orch-host.md)
         "pathGlob": ["src/**/*.ts"],          // content rules only; ** = any depth, * = within segment; omit = all files
         "commandMatch": ["git commit"]        // command rules only; case-insensitive substrings; omit = all commands
       },

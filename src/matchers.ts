@@ -42,11 +42,16 @@ export function globToRegex(glob: string): RegExp {
 
 /** Names a rule's `tools` can use to target this input. */
 function toolNames(input: CheckInput): string[] {
-  const a = input.action as { type?: string; plugin?: unknown; tool?: unknown } | undefined;
-  if (input.event === 'action' && a?.type === 'plugin.tool' && typeof a.plugin === 'string' && typeof a.tool === 'string') {
-    return [input.tool, `${a.plugin}.${a.tool}`];
+  if (input.event !== 'action') return [input.tool];
+  // An action answers to its friendly name (ChatSend) and to its own type
+  // (chat.send); a plugin tool also to its qualified <plugin>.<tool> name.
+  const a = input.action as { type?: unknown; plugin?: unknown; tool?: unknown } | undefined;
+  const names = [input.tool];
+  if (typeof a?.type === 'string' && a.type !== input.tool) names.push(a.type);
+  if (a?.type === 'plugin.tool' && typeof a.plugin === 'string' && typeof a.tool === 'string') {
+    names.push(`${a.plugin}.${a.tool}`);
   }
-  return [input.tool];
+  return names;
 }
 
 export function matchesRule(rule: Rule, input: CheckInput): boolean {
