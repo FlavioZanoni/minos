@@ -148,6 +148,8 @@ function appendToResult(input: OcToolAfter, text: string): void {
   } else parts = [];
   parts.push({ type: 'text', text });
   r.content = parts;
+  // a Code Mode script gets the call's output, not its content
+  if (typeof r.output === 'string') r.output = `${r.output}\n\n${text}`;
 }
 
 function loadCommands(): { name: string; description?: string; template: string }[] {

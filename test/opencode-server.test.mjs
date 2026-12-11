@@ -122,6 +122,14 @@ test('opencode 2.x adapter: tool hooks', async (t) => {
     assert.match(out.result.content[1].text, /minos:todo-warn/);
   });
 
+  await t.test('a string output gets the note too (what a Code Mode script receives)', async () => {
+    const out = done(before('write', { path: 'notes.md' }, { codemode: true }));
+    out.result.output = 'Created file successfully: notes.md';
+    await post(out);
+    assert.match(out.result.output, /^Created file successfully: notes\.md\n\n\[minos:no-chat-context\]/);
+    assert.strictEqual(out.result.content.length, 2);
+  });
+
   await t.test('patch: added and updated (moved) files are checked', async () => {
     writeFileSync(join(dir, 'added.md'), 'as discussed');
     writeFileSync(join(dir, 'moved.md'), 'TODO');

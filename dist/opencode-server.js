@@ -102,6 +102,9 @@ function appendToResult(input, text) {
         parts = [];
     parts.push({ type: 'text', text });
     r.content = parts;
+    // a Code Mode script gets the call's output, not its content
+    if (typeof r.output === 'string')
+        r.output = `${r.output}\n\n${text}`;
 }
 function loadCommands() {
     const dir = fileURLToPath(new URL('../opencode/commands/', import.meta.url));
